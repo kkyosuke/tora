@@ -1,15 +1,15 @@
 # AWS ガイド
 
-`tora aws` は、AWS CLI v2 をベースにプロファイル管理・SSO ログイン・認証状態確認・コマンド実行・Session Manager 接続をひとまとめに扱います。
+`tora aws` は、AWS CLI v2 をベースにプロファイル管理・SSO や IAM ユーザーでのログイン・認証状態確認・コマンド実行・Session Manager 接続をひとまとめに扱います。
 
 ## 目次
 
 - [コマンド一覧](#コマンド一覧)
 - [プロファイル・リージョンの優先順位と履歴](#プロファイルリージョンの優先順位と履歴)
 - [1. 認証とプロファイル切替](#1-認証とプロファイル切替)
-  - [認証用シェルを開く（`tora aws sso`）](#認証用シェルを開くtora-aws-sso)
+  - [認証用シェルを開く（`tora aws login`）](#認証用シェルを開くtora-aws-login)
   - [今のシェルのプロファイルを切り替える（`tora-use`）](#今のシェルのプロファイルを切り替えるtora-use)
-  - [SSO セッションを終了する（`tora aws logout`）](#sso-セッションを終了するtora-aws-logout)
+  - [セッションを終了する（`tora aws logout`）](#セッションを終了するtora-aws-logout)
 - [2. 認証状態の確認とプロンプト表示](#2-認証状態の確認とプロンプト表示)
   - [認証状態と SSO 期限を確認する（`tora aws status`）](#認証状態と-sso-期限を確認するtora-aws-status)
   - [シェルプロンプトに表示する（`tora aws prompt`）](#シェルプロンプトに表示するtora-aws-prompt)
@@ -25,12 +25,13 @@
 
 | カテゴリ | コマンド | 説明 |
 | --- | --- | --- |
-| 認証・切替 | `tora aws sso [-s] [PROFILE]` | 必要なら SSO ログインして認証用シェルを起動 |
+| 認証・切替 | `tora aws login [-s] [PROFILE]` | SSO または AWS コンソールで認証してシェルを起動。新しい名前でコンソールログインも可能 |
+| 認証・切替 | `tora aws sso [-s] [PROFILE]` | 設定済みのプロファイルを使って認証用シェルを起動 |
 | 認証・切替 | `tora-use [-s] [PROFILE]` | 今のシェルの `AWS_PROFILE` を切り替え（要 `tora completion install`） |
-| 認証・切替 | `tora aws logout` | 全プロファイルの SSO セッションキャッシュをログアウト |
+| 認証・切替 | `tora aws logout [PROFILE]` | 名前ありで指定したコンソールセッション、引数なしで全 SSO セッションを終了 |
 | 確認・表示 | `tora aws status [-s] [PROFILE]` | 現在の認証情報（または指定プロファイル）のアカウント・ARN・リージョン・SSO 期限を表示 |
 | 確認・表示 | `tora aws prompt [-f TEMPLATE]` | プロファイルと SSO 残り時間を高速に出力（プロンプト埋め込み用） |
-| 実行・接続 | `tora aws exec [-s] [-l] [PROFILE] -- <CMD>` | 指定プロファイルの環境でコマンドを実行（`-l` で必要時のみ SSO ログイン） |
+| 実行・接続 | `tora aws exec [-s] [-l] [PROFILE] -- <CMD>` | 指定プロファイルの環境でコマンドを実行（`-l` で必要時のみログイン） |
 | 実行・接続 | `tora aws ssm [-s] [-t ID] [PROFILE]` | Session Manager でインスタンスに接続 |
 | 実行・接続 | `tora aws tunnel [-s] [-t ID] [-r HOST:PORT] [-l PORT] [PROFILE]` | 踏み台インスタンス経由でローカルポートを転送 |
 | プロファイル管理 | `tora aws profile list` | 設定済みプロファイルの一覧を表示 |
@@ -39,12 +40,12 @@
 ## プロファイル・リージョンの優先順位と履歴
 
 - **プロファイルの優先順位**: 明示した引数 → 空でない `AWS_PROFILE` → 空でない `AWS_DEFAULT_PROFILE` → `tora config` の `aws.profile` 保存値。
-  - `sso` / `exec` / `ssm` / `tunnel` はすべて未設定なら選択メニューを表示します。
+  - `login` / `sso` / `exec` / `ssm` / `tunnel` はすべて未設定なら選択メニューを表示します。
   - `status` は未設定なら現在のデフォルト認証チェーンを確認します（プロファイルを選びたい場合は `-s` / `--select`）。
   - `-s` / `--select` は環境変数と保存値を無視して選択メニューを表示します（プロファイル引数との併用は不可）。
-- **リージョンの優先順位**: `AWS_REGION` → `AWS_DEFAULT_REGION` → `tora config` の `aws.region` 保存値 → AWS CLI 側の設定。
+- **リージョンの優先順位**: `login -r` / `--region` → `AWS_REGION` → `AWS_DEFAULT_REGION` → `tora config` の `aws.region` 保存値 → AWS CLI 側の設定。
   - 選んだリージョンは子プロセス・認証用シェル・`-e` / `--export` の出力に反映します。親シェルの環境は変更しません。
-- **プロファイル履歴**: `sso` の認証確認・ログイン成功時および `exec` / `ssm` / `tunnel` の実行直前に、選択したプロファイル名を `$TORA_HOME/aws-profile-history`（既定 `~/.tora/aws-profile-history`）へ最大 20 件保存します。
+- **プロファイル履歴**: `login` / `sso` の認証確認・ログイン成功時および `exec` / `ssm` / `tunnel` の実行直前に、選択したプロファイル名を `$TORA_HOME/aws-profile-history`（既定 `~/.tora/aws-profile-history`）へ最大 20 件保存します。
   - 選択メニューでは最近使った設定済みプロファイルを上に表示し、直前のものに `(last used)`、それ以前に `(recent)` を付けます。
   - 履歴に認証情報は保存しません。設定から削除された名前は一覧に追加しません。`aws profile list` の出力順は変わりません。
   - 履歴の読み取り失敗時は通常順で表示し、保存失敗時も処理を続けます。ファイルを削除するとリセットできます。
@@ -53,24 +54,42 @@
 
 ## 1. 認証とプロファイル切替
 
-AWS CLI v2 を PATH に配置し、`aws configure sso`（または `aws configure sso-session` + `tora aws profile sync`）でプロファイルを設定してください。
+### 認証用シェルを開く（`tora aws login`）
 
-### 認証用シェルを開く（`tora aws sso`）
+SSO と IAM ユーザーのどちらも、使いたいプロファイルを選ぶと、必要なときだけブラウザーで認証します。
 
 ```sh
-tora aws sso                       # 現在のプロファイルで認証確認 → 必要ならログイン → シェル
-tora aws sso -s                    # プロファイルを選び直して認証用シェルへ（--select と同じ）
-tora aws sso dev                   # プロファイルを指定して認証用シェルへ
-exit                               # 元のシェルに戻る
+tora aws login personal -r ap-northeast-1   # 初回はブラウザーで AWS コンソールの認証先を選択
+tora aws login personal                     # 次回からは名前だけで接続
+tora aws login dev                          # SSO 設定済みのプロファイル
+tora aws login -s                           # プロファイルを選び直す
+tora aws login                              # 環境変数や保存値を使い、未設定なら選択
+exit                                        # 元のシェルに戻る
 ```
+
+- **IAM ユーザーなどのコンソールログイン**には AWS CLI v2.32.0 以上と
+  [SignInLocalDevelopmentAccess 相当の権限](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/SignInLocalDevelopmentAccess.html)が必要です。
+  新しい名前を指定すると、[AWS CLI の `aws login`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) が
+  プロファイルに `login_session` を設定し、一時認証情報の保存と更新を行います。
+  リージョンを聞かれたら利用先を選びます。tora 固有の認証設定やアクセスキーの発行は不要です。
+- **IAM Identity Center（SSO）** は、先に `aws configure sso` または
+  `aws configure sso-session` と `tora aws profile sync` でプロファイルを設定します。
+  従来の `tora aws sso dev` も利用できます。
+- 新規作成や認証情報が未設定のプロファイルの初期設定は `tora aws login` から行います。
+  `tora-use`、`sso`、`exec -l`、`ssm`、`tunnel` は設定済みのプロファイルで再認証できます。
 
 ログイン後は、Zsh / Bash のプロンプトに黄色の `[aws:プロファイル名]` が表示されます。
 `exit` で元のシェルに戻ると、表示と環境も元に戻ります。
 
 ```sh
-tora aws sso dev --no-shell                         # 認証確認・必要なログインのみ実行
+tora aws login personal --no-shell                 # シェルを開かずに認証
+tora aws login personal --remote                   # 別デバイスで認証
 tora aws sso dev --no-browser --use-device-code     # 別デバイスのブラウザーで認証
 ```
+
+`login --remote` はコンソールでは `aws login --remote`、SSO では
+`aws sso login --no-browser --use-device-code` に対応します。コンソールのプロファイルでは、
+`--no-browser` と `--use-device-code` のどちらを指定しても `--remote` を使います。
 
 <details>
 <summary>プロファイル選択・認証用シェルの動作</summary>
@@ -86,8 +105,8 @@ tora aws sso dev --no-browser --use-device-code     # 別デバイスのブラ�
 `~/.aws/credentials` のほか `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` も
 AWS CLI のルールに従って扱います。認証確認には `aws sts get-caller-identity --profile ...` を使い、
 成功すればブラウザーを開かずに進みます。AWS CLI が更新可能な認証情報は自動更新します。
-未ログイン・期限切れなど既知の認証エラーの場合だけ、
-`aws sso login --profile ...` を実行します。通信障害・設定不備など、
+再認証が必要なときは、プロファイル設定とエラーに応じて `aws login` または `aws sso login` を実行します。
+コンソールログイン直後は、シェルを開く前に STS で認証を再確認します。通信障害・権限不足・設定不備など、
 その他のエラーは表示して停止します。確認・ログイン時も後述の競合する環境変数を外します。
 [詳細は AWS 公式ドキュメント](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)。
 
@@ -100,8 +119,7 @@ Zsh / Bash では、プロンプトの先頭に黄色の `[aws:プロファイ�
 それ以外のシェルではプロファイル設定のみ行います。
 元のシェルの環境は変わりません。シェル設定ファイルで AWS 環境変数を再設定している場合は、
 その設定が優先されるので `tora aws status` や `aws sts get-caller-identity` で確認してください。
-認証用シェルを開くだけでは認証期限は延長されません。残り時間は `tora aws status` で確認し、
-期限切れ時は `tora aws sso` を再実行してください。
+認証用シェルを開くだけでは認証期限は延長されません。期限切れ時は `tora aws login` を再実行してください。
 
 </details>
 
@@ -112,7 +130,8 @@ Zsh / Bash では、プロンプトの先頭に黄色の `[aws:プロファイ�
 出力をシェル関数が評価して、今のシェルの `AWS_PROFILE` を切り替えます。
 
 ```sh
-tora-use dev                    # 必要な場合だけ SSO ログインし、AWS_PROFILE=dev に切り替え
+tora-use personal               # 設定済みのコンソールプロファイルへ切り替え
+tora-use dev                    # 必要に応じて SSO で再認証し、AWS_PROFILE=dev に切り替え
 tora-use                        # プロファイルを検索・選択（AWS_PROFILE や保存値があっても選択）
 tora-use -s                     # --select と同じく対話選択
 tora-use --no-browser dev       # --no-browser / --use-device-code も指定可能
@@ -144,16 +163,18 @@ unset tora_aws_env
 
 </details>
 
-### SSO セッションを終了する（`tora aws logout`）
+### セッションを終了する（`tora aws logout`）
 
 ```sh
-tora aws logout
+tora aws logout personal      # 指定したコンソールセッションを終了
+tora aws logout               # 全プロファイルの SSO セッションを終了
 ```
 
-`aws sso logout` を呼びます。対象は特定のプロファイルだけでなく、
-**全プロファイルの SSO トークンと SSO 由来の一時認証情報のキャッシュ**です。
-親シェルの環境変数は変更しません。
-[AWS CLI の logout 仕様](https://docs.aws.amazon.com/cli/latest/reference/sso/logout.html)。
+名前を指定すると `login_session` がある場合にだけ [`aws logout --profile NAME`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) を実行します。
+SSO のプロファイルを指定した場合はエラーになり、他のセッションは終了しません。
+
+**引数なしの場合は従来どおり全 SSO セッションが対象です。** [`aws sso logout`](https://docs.aws.amazon.com/cli/latest/reference/sso/logout.html) を呼びます。
+どちらも親シェルの環境変数は変更しません。
 
 ---
 
@@ -176,13 +197,14 @@ Region: ap-northeast-1
 SSO expires: 2026-11-16T09:30:00Z (3h 12m remaining)
 ```
 
-- 自動ログインは行いません。未ログイン・期限切れの場合は `tora aws sso` を案内して終了コード 1 で終了します。
+- 自動ログインは行いません。未ログイン・期限切れの場合は `tora aws login` または `tora aws sso` を案内して終了コード 1 で終了します。
 - **引数なしの `tora aws status`**: 現在の環境変数のアクセスキーを維持して AWS の認証チェーンを使うため、
   `AWS_ACCESS_KEY_ID` 等がプロファイルより優先される場合も実際の接続先をそのまま表示します。
   プロファイルが一切未設定の場合は `Profile: default (credential chain)` として確認し（対話メニューは開きません）、
-  プロファイルが設定されている場合は SSO トークンの期限と残り時間も表示します。
+  SSO プロファイルの場合はトークンの期限と残り時間も表示します。
 - **プロファイル明示（`tora aws status dev`）または `-s` / `--select`**:
-  競合するアクセスキー環境変数を外し、選んだプロファイルの認証状態と SSO 期限を確認します。
+  競合するアクセスキー環境変数を外し、選んだプロファイルの認証状態を確認します。
+- コンソールプロファイルでは `Profile type: AWS console login` を表示します。コンソールの認証キャッシュは読み取らず、残り時間も表示しません。
 - 未設定のリージョンは `(not configured)` と表示します。
 
 <details>
@@ -194,7 +216,7 @@ SSO 期限は `aws configure get` で `sso_session`（なければ `sso_start_ur
 `~/.aws/sso/cache/` にある対応するキャッシュファイルの `expiresAt` から求めます。
 `sso-session` を使う設定と、プロファイルに `sso_start_url` を直接書く従来の設定の
 両方に対応します。時刻はキャッシュの記録どおり（UTC）に表示します。
-SSO を使わないプロファイルやキャッシュが見つからない場合など、判定できなければ
+SSO キャッシュが見つからない場合など、期限を判定できなければ
 `unknown` と表示し、失敗にはしません。キャッシュからは期限だけを読み取り、
 トークンの値は表示・出力しません。
 
@@ -302,7 +324,7 @@ tora aws exec dev -- terraform plan
 tora aws exec dev -- aws sts get-caller-identity
 tora aws exec -- terraform plan                 # プロファイルを検索・選択して実行
 tora aws exec -s -- terraform plan              # 環境変数・保存値を無視して選び直す（--select と同じ）
-tora aws exec -l dev -- terraform plan          # 必要な場合だけ SSO ログインしてから実行（--login と同じ）
+tora aws exec -l dev -- terraform plan          # 必要な場合だけログインしてから実行（--login と同じ）
 tora aws exec -sl -- terraform plan             # 選び直し + 必要時のみログイン
 ```
 
@@ -312,10 +334,10 @@ tora aws exec -sl -- terraform plan             # 選び直し + 必要時のみ
 対応プラットフォーム（macOS / Linux）ではプロセスを置き換えるため、終了コードと
 シグナル終了もそのまま呼び出し元に伝わります。
 
-既定では既存の認証情報を使い、自動で SSO ログインは行いません。
+既定では既存の認証情報を使い、自動ログインは行いません。
 `-l` / `--login` を付けると、実行前に `tora aws sso` と同じ方法で認証を確認します。
 有効ならそのまま実行し、未ログイン・期限切れなど既知の認証エラーの場合だけ
-`aws sso login` を実行します。その他のエラーやログイン失敗時は、コマンドを実行せずに
+`aws login` または `aws sso login` を実行します。その他のエラーやログイン失敗時は、コマンドを実行せずに
 0 以外で終了します。認証確認・ログインのメッセージは標準エラー出力へ書き出すため、
 子コマンドの標準出力はそのままパイプに渡せます。
 
@@ -350,7 +372,7 @@ tora aws ssm dev -t i-0123456789abcdef0   # 接続先を指定（一覧取得を
 AWS CLI v2 に加えて [Session Manager プラグイン](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
 （`session-manager-plugin`）が必要です。見つからない場合はログイン前に停止します。
 プロファイルの決定と認証は `tora aws sso` と同じです。認証情報が有効ならログインを省略し、
-必要な場合だけ SSO ログインします（`-s` / `--select` / `--no-browser` / `--use-device-code` も同様）。
+必要な場合だけログインします（`-s` / `--select` / `--no-browser` / `--use-device-code` も同様）。
 インスタンス ID はプロファイル引数ではなく `-t` / `--target` で指定します。
 
 一覧には `aws ssm describe-instance-information` で取得した、Session Manager 管理下の

@@ -30,6 +30,7 @@ if [ "$1" = --profile ]; then shift 2; fi
 if [ "$1" = configure ] && [ "$2" = get ]; then
   case "$3" in
     sso_session) value=$SSO_SESSION ;;
+    login_session) value=$LOGIN_SESSION ;;
     sso_start_url) value=$SSO_START_URL ;;
     *) value= ;;
   esac
@@ -59,6 +60,9 @@ if [ "$1" = sts ]; then
     printf 'credential environment was not cleared\n' >&2
     exit 9
   fi
+  if [ -f "$HOME/console-login" ]; then
+    exit "${VERIFY_STATUS:-0}"
+  fi
   if [ "${CHECK_STATUS:-1}" = 0 ]; then
     printf '%s\n' "${IDENTITY-123456789012	arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_Admin_0123/alice	AROAEXAMPLE:alice}"
   fi
@@ -85,6 +89,11 @@ if [ "$1" = sso ] && { [ "$2" = list-accounts ] || [ "$2" = list-account-roles ]
     *) printf '%s' "$SSO_ACCOUNTS" ;;
   esac
   exit 0
+fi
+if [ "$1" = login ]; then
+  [ "$AWS_PROFILE" = "$3" ] || exit 7
+  [ -z "$AWS_ACCESS_KEY_ID$AWS_SECRET_ACCESS_KEY$AWS_SESSION_TOKEN$AWS_SECURITY_TOKEN$AWS_DEFAULT_PROFILE" ] || exit 8
+  : > "$HOME/console-login"
 fi
 if [ "$1" = sso ] && [ "$2" = login ] && [ -n "$LOGIN_CACHE" ] && [ "${LOGIN_STATUS:-0}" = 0 ]; then
   printf '%s' "$LOGIN_CACHE_CONTENT" > "$LOGIN_CACHE"
@@ -135,6 +144,8 @@ exit "${SHELL_STATUS:-0}"
             .env_remove("CHECK_ERROR")
             .env_remove("LIST_STATUS")
             .env_remove("LOGIN_STATUS")
+            .env_remove("VERIFY_STATUS")
+            .env_remove("LOGIN_SESSION")
             .env_remove("IDENTITY")
             .env_remove("SSO_SESSION")
             .env_remove("SSO_START_URL")

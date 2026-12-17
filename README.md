@@ -10,7 +10,7 @@
 
 **いつものターミナルに、小さな便利を。**
 
-AWS SSO・自己更新・シェル補完をひとつにまとめる Rust 製 CLI
+AWS 認証・自己更新・シェル補完をひとつにまとめる Rust 製 CLI
 
 [![CI](https://github.com/KKyosuke/tora/actions/workflows/ci.yml/badge.svg)](https://github.com/KKyosuke/tora/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg?logo=rust&logoColor=white)](https://rust-lang.org/)
@@ -21,19 +21,19 @@ AWS SSO・自己更新・シェル補完をひとつにまとめる Rust 製 CLI
 </div>
 
 `tora` は、日々の作業で繰り返す操作を短いコマンドにまとめるツールです。
-AWS プロファイルの生成・SSO ログイン・認証状態確認・Session Manager 接続までをつなぎます。
+AWS プロファイルの生成・SSO や IAM ユーザーでのログイン・認証状態確認・Session Manager 接続までをつなぎます。
 [usagi](https://github.com/KKyosuke/usagi) の配布・更新方式を参考に、便利なコマンドを少しずつ追加していきます。
 
 ## できること
 
 | カテゴリ | やりたいこと | コマンド | 説明 |
 | --- | --- | --- | --- |
-| AWS 認証・切替 | 接続先を選んでログインする | `tora aws sso [-s]` | 対話選択 → SSO ログイン → 認証用シェル |
-| AWS 認証・切替 | 今のシェルの接続先を切り替える | `tora-use [dev]` | 必要なら SSO ログインし、今のシェルの `AWS_PROFILE` を切り替え（要 `tora completion install`） |
-| AWS 認証・切替 | SSO セッションを終了する | `tora aws logout` | 全プロファイルの SSO キャッシュをログアウト |
+| AWS 認証・切替 | 接続先を選んでログインする | `tora aws login [-s] [PROFILE]` | SSO または AWS コンソールで認証してシェルを起動 |
+| AWS 認証・切替 | 今のシェルの接続先を切り替える | `tora-use [dev]` | 必要ならログインし、今のシェルの `AWS_PROFILE` を切り替え（要 `tora completion install`） |
+| AWS 認証・切替 | セッションを終了する | `tora aws logout [PROFILE]` | 名前ありで指定したコンソールセッション、引数なしで全 SSO セッションを終了 |
 | AWS 確認・表示 | 今の認証状態と SSO 期限を確認する | `tora aws status [-s]` | 現在の認証情報（環境変数含む）や指定プロファイルのアカウント・ARN・SSO 期限を表示 |
 | AWS 確認・表示 | プロンプトに接続先を表示する | `tora aws prompt` | プロファイルと SSO の残り時間を高速に出力（例: `dev (52m)`） |
-| AWS 実行・接続 | プロファイルを指定して実行する | `tora aws exec [-l] dev -- terraform plan` | 指定プロファイルの環境で実行（`-l` で必要時のみ SSO ログイン） |
+| AWS 実行・接続 | プロファイルを指定して実行する | `tora aws exec [-l] dev -- terraform plan` | 指定プロファイルの環境で実行（`-l` で必要時のみログイン） |
 | AWS 実行・接続 | EC2 にログインする | `tora aws ssm` | インスタンスを選んで Session Manager で接続（履歴優先） |
 | AWS 実行・接続 | RDS などにローカルから接続する | `tora aws tunnel dev` | 踏み台経由でローカルポートを転送（履歴を再利用） |
 | AWS プロファイル | プロファイル一覧を見る | `tora aws profile list` | 設定済みプロファイルを一覧表示 |
@@ -112,8 +112,11 @@ tora aws profile sync                         # SSO の全アカウント・ロ�
 tora aws profile list                         # 設定済みプロファイル一覧
 
 # 2. 認証・プロファイル切替
-tora aws sso -s                               # プロファイルを選び直して認証用シェルを起動
+tora aws login personal -r ap-northeast-1     # 新規プロファイルは AWS コンソールで認証（AWS CLI v2.32.0 以上）
+tora aws login dev                            # 設定済みの SSO プロファイルも同じ操作で認証
+tora aws login -s                             # プロファイルを選び直して認証用シェルを起動
 tora-use dev                                  # 今のシェルの AWS_PROFILE を切り替え（要 completion install）
+tora aws logout personal                      # personal のコンソールセッションを終了
 tora aws logout                               # 全プロファイルの SSO セッションを終了
 
 # 3. 確認・プロンプト
@@ -121,7 +124,7 @@ tora aws status                               # 現在の認証先と SSO 残り
 tora aws prompt                               # シェルプロンプト用に短く出力（例: dev (52m)）
 
 # 4. 実行・Session Manager 接続
-tora aws exec -l dev -- terraform plan        # 必要時のみ SSO ログインしてコマンド実行
+tora aws exec -l dev -- terraform plan        # 必要時のみログインしてコマンド実行
 tora aws ssm dev                              # インスタンスを選んで Session Manager で接続
 tora aws tunnel dev                           # 踏み台経由でローカルポートを転送
 ```
@@ -177,8 +180,8 @@ tora config unset aws.region
 `doctor` は実行中のバイナリの配置、PATH の優先順、更新に必要なツール、
 Bash/Zsh の補完設定、AWS CLI v2、STS による実際の認証状態を確認します。
 問題があっても残りの診断を続け、すべて正常なら終了コード 0、要対応なら 1 を返します。
-自動修復・SSO ログインは行いません。AWS CLI 自身の認証情報の更新は通常どおり行われます。
-`-p` / `--profile` または既定のプロファイル（環境変数・`aws.profile`）があれば、認証の結果に
+自動修復・ログインは行いません。AWS CLI 自身の認証情報の更新は通常どおり行われます。
+`-p` / `--profile` または既定値（環境変数・`aws.profile`）で SSO プロファイルを選ぶと、認証の結果に
 `tora aws status` と同じ SSO トークンの期限と残り時間を加えます。期限切れは認証の項目 1 件として
 要対応になり、判定できない場合は `unknown` と表示して失敗にはしません。
 補完は `tora completion install` が保存したカスタムパスにも対応します。
@@ -188,6 +191,7 @@ Bash/Zsh の補完設定、AWS CLI v2、STS による実際の認証状態を確
 `aws.profile` と `aws.region` だけを保存し、AWS の設定ファイルや認証情報は変更しません。
 tora が AWS の設定ファイルを書き換えるのは、明示的に実行した
 [`tora aws profile sync`](docs/aws.md#sso-のアカウントからプロファイルを生成するtora-aws-profile-sync) の管理ブロックだけです。
+コンソールログインでは、AWS CLI がプロファイルと認証キャッシュを保存します。
 `config list` は `config` と同じ動作、`config get` は未設定なら終了コード 1 です。
 書き込みは同じディレクトリの一時ファイルから置き換え、同時書き込みは
 `config.lock` ディレクトリで拒否します。強制終了でロックが残った場合は、
@@ -228,7 +232,7 @@ Zsh では説明も表示できます。現在のシェルで有効にするコ�
 
 Zsh / Bash では、プロファイルを指定する位置で Tab を押すと
 `aws configure list-profiles` で得られるプロファイル名を補完します。対象は
-`tora aws sso` / `tora aws exec` / `tora aws status` / `tora aws ssm` / `tora aws tunnel` のプロファイル引数、
+`tora aws login` / `tora aws sso` / `tora aws logout` / `tora aws exec` / `tora aws status` / `tora aws ssm` / `tora aws tunnel` のプロファイル引数、
 `tora doctor -p` / `--profile`、`tora config set aws.profile` の値です。`tora aws exec` の
 `--` より後（実行するコマンド）では補完しません。AWS CLI が見つからない・失敗した場合は
 エラーを表示せず、プロファイル名の候補を出さないだけです。Tab のたびに AWS CLI を呼ぶため、
@@ -266,13 +270,13 @@ Cargo runner (`scripts/run-dev.sh`) を通し、本番のインストール環�
 | --- | --- | --- |
 | 設定・履歴・補完ファイル | `<repo>/.cache/dev/tora/` | `$TORA_HOME`（既定 `~/.tora/`） |
 | シェル起動設定 | `<repo>/.cache/dev/home/` | 通常の `HOME` / `ZDOTDIR` |
-| AWS 設定・SSO キャッシュ | `<repo>/.cache/dev/home/.aws/` | 通常の AWS 設定先 |
+| AWS 設定・認証キャッシュ | `<repo>/.cache/dev/home/.aws/` | 通常の AWS 設定先 |
 
 インストーラーが export した `TORA_HOME` も、Cargo 実行時には開発用へ置き換えます。
 `HOME`、`ZDOTDIR`、一時ファイル・XDG の保存先も `.cache/dev/` 配下になります。
 本番の AWS プロファイル・リージョン・アクセスキー・設定ファイル指定などの `AWS_*` 環境変数は
 引き継がず、インスタンスメタデータ経由の認証も無効にします。
-開発用の AWS 設定と SSO ログインは別途必要です。例えば：
+開発用の AWS 設定とログインは本番環境から独立しています。SSO の場合は次の手順で設定します。
 
 ```sh
 ./scripts/run-dev.sh "$(command -v aws)" configure sso
@@ -302,7 +306,7 @@ bash scripts/check.sh              # CI・リリースと共通の検証
 - `src/main.rs`: コマンドの実行と終了コード。
 - `src/paths.rs`: 保存先とインストール済みバイナリの判定を共通化。
 - `src/aws.rs`: `tora aws` のディスパッチと共通エントリーポイント。
-- `src/aws/`: AWS 機能ごとのモジュール（`auth.rs`, `profile.rs`, `sso.rs`, `exec.rs`, `status.rs`, `prompt.rs`, `ssm.rs`, `tunnel.rs`, `sync.rs`, `settings.rs`, `history.rs`）。
+- `src/aws/`: AWS 機能ごとのモジュール（`auth.rs`, `profile.rs`, `login.rs`, `exec.rs`, `status.rs`, `prompt.rs`, `ssm.rs`, `tunnel.rs`, `sync.rs`, `settings.rs`, `history.rs`）。
 - `tests/aws/`: AWS CLI・シェルを模擬する機能別の Rust 結合テスト。
 - `src/config.rs` / `src/doctor.rs`: 既定値の保存と環境診断。
 - `tests/helpers.rs`: 設定・接続先確認・ログアウト・診断・更新確認の結合テスト。

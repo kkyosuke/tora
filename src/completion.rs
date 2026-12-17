@@ -243,7 +243,7 @@ const USE_FUNCTION: &str = r#"function tora-use {
             --) _tora_use_end=1 ;;
             -h|--help)
                 printf '%s\n' 'Usage: tora-use [-s|--select] [--no-browser] [--use-device-code] [PROFILE]' \
-                    'Switch this shell to an AWS profile, logging in through SSO only when needed.' \
+                    'Switch this shell to an AWS profile, logging in through SSO or the AWS console when needed.' \
                     'Without PROFILE, select one interactively. On failure nothing is changed.'
                 return
                 ;;
@@ -592,7 +592,10 @@ mod tests {
             completes_profile(&words.iter().map(OsString::from).collect::<Vec<_>>())
         };
         for words in [
-            &["aws", "sso"][..],
+            &["aws", "login"][..],
+            &["aws", "logout"],
+            &["aws", "login", "-r", "ap-northeast-1"],
+            &["aws", "sso"],
             &["aws", "exec"],
             &["aws", "sso", "--no-browser"],
             &["aws", "sso", "--no-shell", "--use-device-code"],
@@ -631,7 +634,9 @@ mod tests {
             &["aws", "tunnel", "dev"],
             &["aws", "tunnel", "--remote"],
             &["aws", "tunnel", "-l"],
-            &["aws", "logout"],
+            &["aws", "logout", "dev"],
+            &["aws", "login", "-r"],
+            &["aws", "login", "dev"],
             &["doctor"],
             &["doctor", "--profile", "dev"],
             &["doctor", "-p", "dev"],

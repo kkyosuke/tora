@@ -11,7 +11,7 @@ pub struct Cli {
 pub enum Commands {
     /// AWS authentication, status, execution, Session Manager and profiles (requires AWS CLI v2)
     #[command(after_help = "Workflows:\n  \
-            Auth:      tora aws sso [-s] [PROFILE]  |  tora-use [PROFILE]  |  tora aws logout\n  \
+            Auth:      tora aws login [-s] [PROFILE]  |  tora-use [PROFILE]  |  tora aws logout [PROFILE]\n  \
             Inspect:   tora aws status [-s] [PROFILE]  |  tora aws prompt [-f TEMPLATE]\n  \
             Connect:   tora aws exec [-s] [-l] -- <CMD>  |  tora aws ssm  |  tora aws tunnel\n  \
             Profiles:  tora aws profile list  |  tora aws profile sync")]
@@ -98,30 +98,47 @@ pub enum InstallShell {
     Zsh,
 }
 
+#[derive(clap::Args)]
+pub struct LoginArgs {
+    /// Profile name; defaults to environment/config, otherwise a menu
+    pub profile: Option<String>,
+    /// Select a profile interactively, ignoring environment and saved defaults
+    #[arg(long, short = 's', conflicts_with = "profile")]
+    pub select: bool,
+    /// Print a Bash/Zsh export statement after authentication succeeds
+    #[arg(long = "export", short = 'e', conflicts_with = "no_shell")]
+    pub export: bool,
+    /// Ensure authentication without opening a shell
+    #[arg(long)]
+    pub no_shell: bool,
+    /// Do not open the browser (uses aws login --remote for console profiles)
+    #[arg(long)]
+    pub no_browser: bool,
+    /// Authenticate from another device (uses aws login --remote for console profiles)
+    #[arg(long)]
+    pub use_device_code: bool,
+}
+
 #[derive(Subcommand)]
 pub enum AwsCommands {
-    /// Log in through IAM Identity Center and open a shell with the selected profile
-    Sso {
-        /// Profile name; defaults to environment/config, otherwise a menu
-        profile: Option<String>,
-        /// Select a profile interactively, ignoring environment and saved defaults
-        #[arg(long, short = 's', conflicts_with = "profile")]
-        select: bool,
-        /// Print a Bash/Zsh export statement after authentication succeeds
-        #[arg(long = "export", short = 'e', conflicts_with = "no_shell")]
-        export: bool,
-        /// Ensure authentication without opening a shell
+    /// Open a shell using SSO or AWS console login (new profiles use AWS CLI 2.32+)
+    Login {
+        #[command(flatten)]
+        args: LoginArgs,
+        /// Override the AWS region for authentication and the resulting environment
+        #[arg(long, short = 'r')]
+        region: Option<String>,
+        /// Log in from another device without opening a local browser
         #[arg(long)]
-        no_shell: bool,
-        /// Do not automatically open the browser
-        #[arg(long)]
-        no_browser: bool,
-        /// Use device-code authorization for login from another device
-        #[arg(long)]
-        use_device_code: bool,
+        remote: bool,
     },
-    /// Log out ALL cached AWS SSO sessions across all profiles
-    Logout,
+    /// Open a shell with an existing profile (SSO or AWS console login)
+    Sso(LoginArgs),
+    /// Log out a named console profile, or ALL cached AWS SSO sessions without a name
+    Logout {
+        /// Console login profile (never logs out SSO sessions when specified)
+        profile: Option<String>,
+    },
     /// Show current AWS identity and SSO token expiry (does not log in)
     Status {
         /// Inspect a specific profile (clears conflicting credential env vars)
@@ -151,7 +168,7 @@ pub enum AwsCommands {
         /// Select a profile interactively, ignoring environment and saved defaults
         #[arg(long, short = 's', conflicts_with = "profile")]
         select: bool,
-        /// Check authentication first and log in through SSO only when needed
+        /// Check authentication first and log in only when needed
         #[arg(long, short = 'l')]
         login: bool,
         /// Do not automatically open the browser
@@ -174,10 +191,10 @@ pub enum AwsCommands {
         /// Select a profile interactively, ignoring environment and saved defaults
         #[arg(long, short = 's', conflicts_with = "profile")]
         select: bool,
-        /// Do not automatically open the browser when SSO login is needed
+        /// Do not automatically open the browser when login is needed
         #[arg(long)]
         no_browser: bool,
-        /// Use device-code authorization when SSO login is needed
+        /// Use device-code authorization when login is needed
         #[arg(long)]
         use_device_code: bool,
     },
@@ -197,10 +214,10 @@ pub enum AwsCommands {
         /// Select a profile interactively, ignoring environment and saved defaults
         #[arg(long, short = 's', conflicts_with = "profile")]
         select: bool,
-        /// Do not automatically open the browser when SSO login is needed
+        /// Do not automatically open the browser when login is needed
         #[arg(long)]
         no_browser: bool,
-        /// Use device-code authorization when SSO login is needed
+        /// Use device-code authorization when login is needed
         #[arg(long)]
         use_device_code: bool,
     },
@@ -277,11 +294,11 @@ mod tests {
                     .unwrap()
                     .command,
                 Commands::Aws {
-                    command: AwsCommands::Sso {
+                    command: AwsCommands::Sso(LoginArgs {
                         profile: None,
                         select: true,
                         ..
-                    }
+                    })
                 }
             ));
             assert!(matches!(
@@ -331,7 +348,7 @@ mod tests {
                     }
                 }
             ));
-            for sub in ["sso", "ssm", "tunnel", "status"] {
+            for sub in ["login", "sso", "ssm", "tunnel", "status"] {
                 assert!(Cli::try_parse_from(["tora", "aws", sub, "dev", flag]).is_err());
             }
             assert!(
@@ -437,12 +454,12 @@ mod tests {
                 .unwrap()
                 .command,
             Commands::Aws {
-                command: AwsCommands::Sso {
+                command: AwsCommands::Sso(LoginArgs {
                     profile: None,
                     select: true,
                     export: true,
                     ..
-                }
+                })
             }
         ));
     }

@@ -282,6 +282,7 @@ fn missing_and_expired_sso_credentials_trigger_login() {
         let f = Fixture::new();
         let output = f
             .command(&["sso", "dev"])
+            .env("SSO_SESSION", "session")
             .env("CHECK_ERROR", error)
             .output()
             .unwrap();

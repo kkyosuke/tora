@@ -15,6 +15,7 @@ pub(super) fn run(options: Options, settings: &Settings) -> io::Result<()> {
         auth::ensure_login(
             &profile,
             settings,
+            auth::LoginMode::Existing,
             options.no_browser,
             options.use_device_code,
         )?;

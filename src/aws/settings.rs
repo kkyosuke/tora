@@ -1,5 +1,8 @@
 use crate::{config, shell};
-use std::{env, io, process::Command};
+use std::{
+    env, io,
+    process::{Command, Stdio},
+};
 
 // Static credentials override AWS_PROFILE. Remove them only for an explicitly
 // selected profile, or from the requested shell export; never from the parent.
@@ -32,7 +35,38 @@ fn aws() -> Command {
     command
 }
 
+pub(super) fn check_region(region: &str) -> io::Result<()> {
+    if region.is_empty()
+        || !region
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(io::Error::other(format!("invalid AWS region {region:?}")));
+    }
+    Ok(())
+}
+
 impl Settings {
+    pub fn configured(&self, profile: &str, name: &str) -> Option<String> {
+        let output = super::explicit_command(profile, self)
+            .args(["configure", "get", name])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let value = String::from_utf8(output.stdout).ok()?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    }
+
+    // AWS CLI names the SSO cache after the session or the legacy start URL.
+    pub fn sso_key(&self, profile: &str) -> Option<String> {
+        self.configured(profile, "sso_session")
+            .or_else(|| self.configured(profile, "sso_start_url"))
+    }
+
     pub fn load() -> io::Result<Self> {
         let config = config::load()?;
         Ok(Self {

@@ -64,7 +64,7 @@ fn help_lists_available_commands() {
     assert!(output.status.success());
     let aws_help = String::from_utf8(output.stdout).unwrap();
     let order = [
-        "sso", "logout", "status", "prompt", "exec", "ssm", "tunnel", "profile",
+        "login", "sso", "logout", "status", "prompt", "exec", "ssm", "tunnel", "profile",
     ];
     let positions: Vec<_> = order
         .iter()
