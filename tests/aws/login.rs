@@ -244,3 +244,62 @@ fn generic_errors_respect_profile_configuration() {
         assert!(!f.calls().lines().any(|line| line == "login"));
     }
 }
+
+#[test]
+fn missing_credentials_only_allow_initial_setup_from_login() {
+    for args in [
+        vec!["sso", "example", "--export"],
+        vec!["exec", "-l", "example", "--", "shell", "run"],
+        vec!["ssm", "example", "-t", "i-0aaa"],
+        vec!["tunnel", "example", "-t", "i-0aaa", "-r", "db:5440"],
+    ] {
+        let f = Fixture::new();
+        let output = f
+            .command(&args)
+            .env("CHECK_ERROR", "Unable to locate credentials.")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Unable to locate credentials"));
+        assert!(output.stdout.is_empty());
+        assert!(!f.calls().lines().any(|line| line == "login"));
+        assert!(!f.0.join("tora/aws-profile-history").exists());
+    }
+}
+
+#[test]
+fn console_profile_alone_never_turns_unrelated_errors_into_login() {
+    for error in [
+        "Error loading login session token: permission denied",
+        "Unknown credential provider. Please reauthenticate with 'aws login'.",
+        "An error occurred (AccessDenied) when calling AssumeRole",
+        "Could not connect to the endpoint URL",
+    ] {
+        let f = Fixture::new();
+        let output = f
+            .command(&["login", "example", "--export"])
+            .env("LOGIN_SESSION", "session")
+            .env("CHECK_ERROR", error)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{error}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(error));
+        assert_eq!(f.calls(), STS);
+    }
+}
+
+#[test]
+fn invalid_region_is_rejected_before_any_aws_call() {
+    for region in ["", "ap-northeast 1", "ap-northeast-1\n", "us_EAST_1"] {
+        let f = Fixture::new();
+        let output = f
+            .command(&["login", "example", "-r", region, "--export"])
+            .env("CHECK_ERROR", MISSING)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{region:?}");
+        assert!(output.stdout.is_empty());
+        assert!(f.calls().is_empty());
+    }
+}
