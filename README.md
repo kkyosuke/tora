@@ -320,6 +320,36 @@ bash scripts/check.sh              # CI・リリースと共通の検証
 `Cargo.lock` をコミットして依存を固定します。Python テストの一時ファイルは
 リポジトリ内の `.cache` に作成します。
 
+### AWS ログインのテスト
+
+`bash scripts/check.sh` と PR の CI では、次のシナリオを実行します。
+AWS CLI はテスト用のコマンドに差し替えるため、実アカウントやブラウザーは不要です。
+
+- **E2E** は疑似端末で `tora aws login -s` のメニューを操作し、新しいプロファイルの入力、
+  認証後の Bash 起動、シェル内の `tora aws status`、終了コードまで確認します。
+  認証を断った場合はシェルを起動せず、履歴も残さないことを確認します。
+- **シナリオテスト** は複数の `tora` プロセスでテスト用の認証状態を共有し、
+  2 つのプロファイルの使い分け、個別ログアウト、`exec -l` での再認証と失敗後の復旧を確認します。
+
+```sh
+cargo build --locked
+python3 -m unittest discover -s scripts/tests -p 'test_aws_terminal.py' -v
+cargo test --locked --test aws login_scenario
+```
+
+**ミューテーションテスト** は時間がかかるため、通常の CI と別に実行します。
+`cargo-mutants` が AWS のコマンド分岐、認証、シェル起動、設定、認証状態の表示に変更を加え、
+Rust テストがその変更を検出できるかを調べます。
+
+```sh
+cargo install cargo-mutants --version 27.1.0 --locked
+bash scripts/check-aws-login-mutants.sh --list    # 対象を表示
+bash scripts/check-aws-login-mutants.sh --jobs 2
+```
+
+結果は `.cache/aws-login/mutants.out/` に出力します。検出できなかった変更は `missed.txt`、
+コンパイルできなかった変更は `unviable.txt`、時間切れは `timeout.txt` で確認できます。
+
 ## リリース
 
 GitHub の **Actions → Release PR → Run workflow** でブランチに `main`、

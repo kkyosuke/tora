@@ -25,12 +25,18 @@ impl Fixture {
             "aws",
             r#"#!/bin/sh
 printf '%s\n' "$@" >> "$CALLS"
-# whoami/status pass an explicit profile before the subcommand.
-if [ "$1" = --profile ]; then shift 2; fi
+# Keep the profile after logout, but empty its cached credentials.
+session="$HOME/console-login-$AWS_PROFILE"
+if [ "$1" = --profile ]; then
+  [ "$AWS_PROFILE" = "$2" ] || exit 7
+  shift 2
+fi
 if [ "$1" = configure ] && [ "$2" = get ]; then
   case "$3" in
     sso_session) value=$SSO_SESSION ;;
-    login_session) value=$LOGIN_SESSION ;;
+    login_session)
+      value=$LOGIN_SESSION
+      if [ -f "$session" ]; then value="session-$AWS_PROFILE"; fi ;;
     sso_start_url) value=$SSO_START_URL ;;
     *) value= ;;
   esac
@@ -60,8 +66,12 @@ if [ "$1" = sts ]; then
     printf 'credential environment was not cleared\n' >&2
     exit 9
   fi
-  if [ -f "$HOME/console-login" ]; then
-    exit "${VERIFY_STATUS:-0}"
+  if [ -s "$session" ]; then
+    printf '123456789012\tarn:aws:iam::123456789012:user/%s\tUSER1\n' "$AWS_PROFILE"
+    exit 0
+  elif [ -f "$session" ]; then
+    printf "Your session has expired or credentials have changed. Please reauthenticate using 'aws login'.\n" >&2
+    exit 1
   fi
   if [ "${CHECK_STATUS:-1}" = 0 ]; then
     printf '%s\n' "${IDENTITY-123456789012	arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_Admin_0123/alice	AROAEXAMPLE:alice}"
@@ -93,7 +103,15 @@ fi
 if [ "$1" = login ]; then
   [ "$AWS_PROFILE" = "$3" ] || exit 7
   [ -z "$AWS_ACCESS_KEY_ID$AWS_SECRET_ACCESS_KEY$AWS_SESSION_TOKEN$AWS_SECURITY_TOKEN$AWS_DEFAULT_PROFILE" ] || exit 8
-  : > "$HOME/console-login"
+  if [ "${LOGIN_STATUS:-0}" = 0 ] && [ "${VERIFY_STATUS:-0}" = 0 ]; then
+    printf 'active\n' > "$session"
+  fi
+fi
+if [ "$1" = logout ]; then
+  [ "$2" = --profile ] && [ "$3" = "$AWS_PROFILE" ] || exit 7
+  [ "${LOGOUT_STATUS:-0}" = 0 ] || exit "$LOGOUT_STATUS"
+  : > "$session"
+  exit 0
 fi
 if [ "$1" = sso ] && [ "$2" = login ] && [ -n "$LOGIN_CACHE" ] && [ "${LOGIN_STATUS:-0}" = 0 ]; then
   printf '%s' "$LOGIN_CACHE_CONTENT" > "$LOGIN_CACHE"
@@ -144,6 +162,7 @@ exit "${SHELL_STATUS:-0}"
             .env_remove("CHECK_ERROR")
             .env_remove("LIST_STATUS")
             .env_remove("LOGIN_STATUS")
+            .env_remove("LOGOUT_STATUS")
             .env_remove("VERIFY_STATUS")
             .env_remove("LOGIN_SESSION")
             .env_remove("IDENTITY")
