@@ -1,9 +1,11 @@
-use super::Settings;
+use super::{
+    Settings,
+    auth::{AuthState, LoginMode},
+};
 use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -34,7 +36,7 @@ pub(super) fn run(explicit: Option<String>, settings: &Settings) -> io::Result<(
     let Some(profile) = profile.as_deref() else {
         if !output.status.success() {
             return Err(io::Error::other(format!(
-                "AWS identity check failed: {}\n{}\nRun tora aws sso for missing or expired SSO credentials (or tora aws status -s to choose a profile).",
+                "AWS identity check failed: {}\n{}\nRun tora aws login for missing or expired credentials (or tora aws status -s to choose a profile).",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
@@ -49,7 +51,8 @@ pub(super) fn run(explicit: Option<String>, settings: &Settings) -> io::Result<(
         return Ok(());
     };
 
-    let report = if super::auth::authenticated(profile, &output)? {
+    let state = super::auth::auth_state(profile, settings, &output, LoginMode::Existing)?;
+    let report = if state == AuthState::Valid {
         Some(super::auth::describe_identity(
             profile,
             &output,
@@ -60,39 +63,58 @@ pub(super) fn run(explicit: Option<String>, settings: &Settings) -> io::Result<(
         None
     };
     // Read the cache after the check: AWS CLI may have refreshed the token.
-    let expiry = describe_expiry(sso_expiry(profile, settings).as_ref(), now());
+    let session = if state == AuthState::NeedsConsole {
+        Session::Console
+    } else {
+        session(profile, settings)
+    };
 
     let mut out = io::stdout().lock();
     match &report {
         Some(report) => write!(out, "{report}")?,
         None => writeln!(out, "Profile: {profile}")?,
     }
-    writeln!(out, "SSO expires: {expiry}")?;
+    let action = match session {
+        Session::Console => {
+            writeln!(out, "Profile type: AWS console login")?;
+            "login"
+        }
+        Session::Sso(expiry) => {
+            writeln!(
+                out,
+                "SSO expires: {}",
+                describe_expiry(expiry.as_ref(), now())
+            )?;
+            "sso"
+        }
+    };
     if report.is_some() {
         return Ok(());
     }
     Err(io::Error::other(format!(
         "not logged in or the session has expired for profile {profile:?}; {}",
-        login_hint(profile)
+        login_hint(profile, action)
     )))
 }
 
 /// The `SSO expires:` text for doctor (`unknown` when it cannot be determined);
 /// an error when the token has already expired.
-pub(super) fn expiry(profile: &str, settings: &Settings) -> io::Result<String> {
-    let expiry = sso_expiry(profile, settings);
+pub(super) fn expiry(profile: &str, settings: &Settings) -> io::Result<Option<String>> {
+    let Session::Sso(expiry) = session(profile, settings) else {
+        return Ok(None);
+    };
     let now = now();
     let text = describe_expiry(expiry.as_ref(), now);
     if expiry.is_some_and(|expiry| expiry.epoch <= now) {
         return Err(io::Error::other(format!(
             "SSO token for profile {profile:?} expires: {text}; {}",
-            login_hint(profile)
+            login_hint(profile, "sso")
         )));
     }
-    Ok(text)
+    Ok(Some(text))
 }
 
-fn login_hint(profile: &str) -> String {
+fn login_hint(profile: &str, action: &str) -> String {
     // Only echo names that are safe to paste into a shell.
     let safe = |c: char| c.is_ascii_alphanumeric() || "_.-@".contains(c);
     let argument = if profile.chars().all(safe) && !profile.starts_with('-') {
@@ -100,7 +122,7 @@ fn login_hint(profile: &str) -> String {
     } else {
         String::new()
     };
-    format!("run `tora aws sso{argument}` to log in")
+    format!("run `tora aws {action}{argument}` to log in")
 }
 
 pub(super) fn now() -> i64 {
@@ -143,12 +165,17 @@ pub(super) fn duration(seconds: i64) -> String {
 
 /// Any failure means "unknown": the status command must not fail because the
 /// cache is missing, unreadable or in an unexpected format.
-fn sso_expiry(profile: &str, settings: &Settings) -> Option<Expiry> {
-    // AWS CLI names the token cache after the sso-session name, or after the
-    // start URL for legacy profiles without an sso-session.
-    let key = configured(profile, settings, "sso_session")
-        .or_else(|| configured(profile, settings, "sso_start_url"))?;
-    cached_expiry(&key)
+enum Session {
+    Console,
+    Sso(Option<Expiry>),
+}
+
+fn session(profile: &str, settings: &Settings) -> Session {
+    let key = settings.sso_key(profile);
+    if key.is_none() && settings.configured(profile, "login_session").is_some() {
+        return Session::Console;
+    }
+    Session::Sso(key.as_deref().and_then(cached_expiry))
 }
 
 /// Reads the token cache for an sso-session name or legacy start URL.
@@ -194,20 +221,6 @@ pub(super) fn read_small(path: &Path, max: u64) -> Option<String> {
         .read_to_string(&mut content)
         .ok()?;
     (content.len() as u64 <= max).then_some(content)
-}
-
-fn configured(profile: &str, settings: &Settings, name: &str) -> Option<String> {
-    let output = super::explicit_command(profile, settings)
-        .args(["configure", "get", name])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let value = String::from_utf8(output.stdout).ok()?;
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// Returns the raw value of a top-level-style `"key": "value"` string member.

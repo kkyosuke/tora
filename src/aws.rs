@@ -1,11 +1,11 @@
 mod auth;
 mod exec;
 mod history;
+mod login;
 mod profile;
 mod prompt;
 mod settings;
 mod ssm;
-mod sso;
 mod status;
 mod sync;
 mod tunnel;
@@ -23,7 +23,7 @@ pub fn run(command: AwsCommands) -> io::Result<()> {
     }
     let settings = Settings::load()?;
     match command {
-        AwsCommands::Logout => auth::logout(&settings),
+        AwsCommands::Logout { profile } => auth::logout(profile.as_deref(), &settings),
         AwsCommands::Exec {
             profile,
             select,
@@ -63,23 +63,21 @@ pub fn run(command: AwsCommands) -> io::Result<()> {
             ),
         },
         AwsCommands::Prompt { .. } => unreachable!("handled before loading settings"),
-        AwsCommands::Sso {
-            profile,
-            select,
-            export,
-            no_shell,
-            no_browser,
-            use_device_code,
-        } => sso::run(
-            sso::Options {
-                profile: requested_profile(profile, select, &settings),
-                export,
-                no_shell,
-                no_browser,
-                use_device_code,
-            },
-            &settings,
-        ),
+        AwsCommands::Login {
+            mut args,
+            region,
+            remote,
+        } => {
+            let mut settings = settings;
+            if let Some(region) = region {
+                settings::check_region(&region)?;
+                settings.region = Some(region);
+            }
+            args.no_browser |= remote;
+            args.use_device_code |= remote;
+            login::run(args, &settings, auth::LoginMode::AllowSetup)
+        }
+        AwsCommands::Sso(args) => login::run(args, &settings, auth::LoginMode::Existing),
         AwsCommands::Ssm {
             profile,
             target,
@@ -136,14 +134,14 @@ pub(crate) fn completion_profiles() -> io::Result<Vec<String>> {
 }
 
 /// SSO token expiry of the explicit or default profile, for doctor.
-/// Ok(None) when no profile is selected; an error when the token has expired.
+/// Ok(None) for console login or no profile; an error when the token has expired.
 pub fn sso_expiry(explicit: Option<String>) -> io::Result<Option<String>> {
     let settings = Settings::load()?;
     let Some(profile_name) = explicit.or(settings.profile.clone()) else {
         return Ok(None);
     };
     profile::validate_profile(&profile_name)?;
-    status::expiry(&profile_name, &settings).map(Some)
+    status::expiry(&profile_name, &settings)
 }
 
 // With no explicit argument, preserve ambient credentials: identity checks must

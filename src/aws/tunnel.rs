@@ -66,7 +66,13 @@ pub(super) fn run(
     }
     ssm::require_plugin()?;
     let profile = super::profile::resolve_profile(profile, settings)?;
-    super::auth::ensure_login(&profile, settings, no_browser, use_device_code)?;
+    super::auth::ensure_login(
+        &profile,
+        settings,
+        super::auth::LoginMode::Existing,
+        no_browser,
+        use_device_code,
+    )?;
 
     let tunnel = match (target, remote) {
         (Some(target), Some(remote)) => Tunnel { target, remote },

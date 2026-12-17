@@ -2,6 +2,7 @@
 
 mod exec;
 mod fixture;
+mod login;
 mod prompt;
 mod ssm;
 mod sso;

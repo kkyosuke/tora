@@ -2,7 +2,7 @@
 //! role an IAM Identity Center (SSO) session can access. This is the only
 //! command that writes AWS configuration, and only inside its managed block.
 
-use super::{Settings, status};
+use super::{Settings, settings::check_region, status};
 use crate::managed::{self, Change};
 use dialoguer::{Select, theme::ColorfulTheme};
 use std::{
@@ -315,17 +315,6 @@ fn check_session_name(name: &str) -> io::Result<()> {
         return Err(io::Error::other(format!(
             "unsupported sso-session name {name:?} for tora aws profile sync"
         )));
-    }
-    Ok(())
-}
-
-fn check_region(region: &str) -> io::Result<()> {
-    if region.is_empty()
-        || !region
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return Err(io::Error::other(format!("invalid AWS region {region:?}")));
     }
     Ok(())
 }

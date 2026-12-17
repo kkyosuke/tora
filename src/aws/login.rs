@@ -1,22 +1,21 @@
-use super::{Settings, auth, history, profile};
+use super::{Settings, auth, history, profile, requested_profile};
+use crate::cli::LoginArgs;
 use std::{
     io::{self, Write},
     process::Command,
 };
 
-pub(super) struct Options {
-    pub profile: Option<String>,
-    pub export: bool,
-    pub no_shell: bool,
-    pub no_browser: bool,
-    pub use_device_code: bool,
-}
-
-pub(super) fn run(options: Options, settings: &Settings) -> io::Result<()> {
-    let profile = profile::resolve_profile(options.profile, settings)?;
+pub(super) fn run(
+    options: LoginArgs,
+    settings: &Settings,
+    mode: auth::LoginMode,
+) -> io::Result<()> {
+    let requested = requested_profile(options.profile, options.select, settings);
+    let profile = profile::resolve_profile(requested, settings)?;
     auth::ensure_login(
         &profile,
         settings,
+        mode,
         options.no_browser,
         options.use_device_code,
     )?;

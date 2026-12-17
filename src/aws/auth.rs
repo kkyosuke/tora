@@ -4,8 +4,31 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-pub(super) fn logout(settings: &Settings) -> io::Result<()> {
-    eprintln!("Logging out ALL cached AWS SSO sessions across all profiles.");
+pub(super) fn logout(profile: Option<&str>, settings: &Settings) -> io::Result<()> {
+    if let Some(profile) = profile {
+        profile::validate_profile(profile)?;
+        if settings.configured(profile, "login_session").is_none() {
+            return Err(io::Error::other(format!(
+                "profile {profile:?} has no console login session; no sessions were logged out"
+            )));
+        }
+        let status = settings
+            .profile_command(profile)
+            .args(["logout", "--profile", profile])
+            .status()
+            .map_err(aws_error)?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "aws logout failed for profile {profile:?}: {status}"
+            )))
+        };
+    }
+
+    eprintln!(
+        "Logging out ALL cached AWS SSO sessions across all profiles. For console login, use tora aws logout PROFILE."
+    );
     let status = settings
         .command()
         .args(["sso", "logout"])
@@ -18,63 +41,134 @@ pub(super) fn logout(settings: &Settings) -> io::Result<()> {
     Ok(())
 }
 
-fn credentials_valid(profile: &str, settings: &Settings) -> io::Result<bool> {
-    let output = settings
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoginMode {
+    Existing,
+    AllowSetup,
+}
+
+fn check_credentials(profile: &str, settings: &Settings) -> io::Result<Output> {
+    settings
         .profile_command(profile)
         .args(["sts", "get-caller-identity", "--profile", profile])
         .stdout(Stdio::null())
         .output()
-        .map_err(aws_error)?;
-    authenticated(profile, &output)
+        .map_err(aws_error)
 }
 
-// Ok(false) means a login is needed; unrelated failures are reported as errors.
-pub(super) fn authenticated(profile: &str, output: &Output) -> io::Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AuthState {
+    Valid,
+    NeedsSso,
+    NeedsConsole,
+}
+
+// AWS CLI reports local cache failures as text. Only known authentication
+// failures should trigger a browser. Never turn a broken source_profile into
+// a new console login for the role that depends on it.
+pub(super) fn auth_state(
+    profile: &str,
+    settings: &Settings,
+    output: &Output,
+    mode: LoginMode,
+) -> io::Result<AuthState> {
     if output.status.success() {
-        return Ok(true);
+        return Ok(AuthState::Valid);
     }
     let error = String::from_utf8_lossy(&output.stderr);
-    // AWS CLI does not expose structured errors for local SSO cache failures.
-    // Only known missing/expired authentication errors should trigger a browser.
-    let message = error.to_ascii_lowercase();
+    let error = error.trim();
+    let message = error.strip_prefix("aws: [ERROR]: ").unwrap_or(error);
+    if mode == LoginMode::AllowSetup
+        && message == format!("The config profile ({profile}) could not be found")
+    {
+        return Ok(AuthState::NeedsConsole);
+    }
+
+    let message = message.to_ascii_lowercase();
+    let expired = message.contains("(expiredtoken)") || message.contains("(expiredtokenexception)");
     if message.contains("token has expired and refresh failed")
         || message.contains(
             "sso session associated with this profile has expired or is otherwise invalid",
         )
         || (message.contains("error loading sso token") && message.contains("does not exist"))
-        || message.contains("(expiredtoken)")
-        || message.contains("(expiredtokenexception)")
         || message.contains("(invalidgrantexception)")
-        || (message.contains("(unauthorizedexception)") && message.contains("getrolecredentials"))
+        || ((expired || message.contains("(unauthorizedexception)"))
+            && message.contains("getrolecredentials"))
     {
-        return Ok(false);
+        return Ok(AuthState::NeedsSso);
     }
-    Err(io::Error::other(format!(
-        "AWS authentication check failed for profile {profile:?}: {}\n{}",
-        output.status,
-        error.trim()
-    )))
+
+    let no_credentials = message
+        .starts_with("an error occurred (nocredentials): unable to locate credentials.")
+        || message.starts_with("unable to locate credentials.");
+    let console = (message.contains("error loading login session token:")
+        && message.contains("reauthenticate with 'aws login'"))
+        || message.contains("session has expired or credentials have changed. please reauthenticate using 'aws login'");
+    if (console || expired || no_credentials)
+        && settings.configured(profile, "login_session").is_some()
+    {
+        return Ok(AuthState::NeedsConsole);
+    }
+    // Generic STS errors can also come from a static key or a different provider.
+    if expired || no_credentials {
+        if settings.sso_key(profile).is_some() {
+            return Ok(AuthState::NeedsSso);
+        }
+        if no_credentials && mode == LoginMode::AllowSetup {
+            return Ok(AuthState::NeedsConsole);
+        }
+    }
+    Err(check_error(profile, output))
 }
 
-// Reuse valid credentials and log in only for known missing/expired authentication.
-// All messages and login output go to stderr so stdout stays safe to eval or pipe.
+fn check_error(profile: &str, output: &Output) -> io::Error {
+    io::Error::other(format!(
+        "AWS authentication check failed for profile {profile:?}: {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
 pub(super) fn ensure_login(
     profile: &str,
     settings: &Settings,
+    mode: LoginMode,
     no_browser: bool,
     use_device_code: bool,
 ) -> io::Result<()> {
-    if credentials_valid(profile, settings)? {
-        eprintln!("AWS credentials are valid for profile {profile:?}; skipping login.");
-        return Ok(());
+    let output = check_credentials(profile, settings)?;
+    let label = format!("profile {profile:?}");
+    match auth_state(profile, settings, &output, mode)? {
+        AuthState::Valid => {
+            eprintln!("AWS credentials are valid for {label}; skipping login.");
+            Ok(())
+        }
+        AuthState::NeedsSso => sso_login(
+            settings.profile_command(profile),
+            &["--profile", profile],
+            &label,
+            no_browser,
+            use_device_code,
+        ),
+        AuthState::NeedsConsole => {
+            let mut command = settings.profile_command(profile);
+            command.args(["login", "--profile", profile]);
+            if let Some(region) = &settings.region {
+                command.args(["--region", region]);
+            }
+            if no_browser || use_device_code {
+                command.arg("--remote");
+            }
+            run_login(command, "aws login", &label)?;
+            // Declining the profile switch in AWS CLI can also exit successfully.
+            let verified = check_credentials(profile, settings)?;
+            if !verified.status.success() {
+                return Err(check_error(profile, &verified));
+            }
+            eprintln!("Console login completed for {label}.");
+            Ok(())
+        }
     }
-    sso_login(
-        settings.profile_command(profile),
-        &["--profile", profile],
-        &format!("profile {profile:?}"),
-        no_browser,
-        use_device_code,
-    )
 }
 
 /// Runs `aws sso login` for `target` (`--profile NAME` or `--sso-session NAME`).
@@ -85,7 +179,6 @@ pub(super) fn sso_login(
     no_browser: bool,
     use_device_code: bool,
 ) -> io::Result<()> {
-    eprintln!("Logging in with AWS {label}...");
     command.args(["sso", "login"]).args(target);
     if no_browser {
         command.arg("--no-browser");
@@ -93,6 +186,13 @@ pub(super) fn sso_login(
     if use_device_code {
         command.arg("--use-device-code");
     }
+    run_login(command, "aws sso login", label)?;
+    eprintln!("SSO login completed for {label}.");
+    Ok(())
+}
+
+fn run_login(mut command: Command, action: &str, label: &str) -> io::Result<()> {
+    eprintln!("Logging in with AWS {label} via {action}...");
     // Preserve browser/device login interaction while keeping stdout safe to eval.
     let status = command
         .stdout(Stdio::from(io::stderr()))
@@ -100,10 +200,9 @@ pub(super) fn sso_login(
         .map_err(aws_error)?;
     if !status.success() {
         return Err(io::Error::other(format!(
-            "aws sso login failed for {label}: {status}"
+            "{action} failed for {label}: {status}"
         )));
     }
-    eprintln!("SSO login completed for {label}.");
     Ok(())
 }
 
@@ -132,7 +231,7 @@ pub(super) fn identity_with_settings(
     let output = caller_identity(make_command())?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
-            "AWS identity check failed: {}\n{}\nRun tora aws sso for missing or expired SSO credentials.",
+            "AWS identity check failed: {}\n{}\nRun tora aws login for missing or expired credentials.",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         )));
@@ -220,7 +319,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn authenticated_distinguishes_sso_expiry_from_unrelated_errors() {
-        assert!(authenticated("dev", &output(0, "", "")).unwrap());
+        let check =
+            |output: &Output| auth_state("dev", &Settings::default(), output, LoginMode::Existing);
+        assert_eq!(check(&output(0, "", "")).unwrap(), AuthState::Valid);
         for expired in [
             "Error loading SSO Token: Token for dev does not exist",
             "An error occurred (ExpiredTokenException) when calling GetRoleCredentials",
@@ -228,7 +329,7 @@ mod tests {
             "An error occurred (UnauthorizedException) when calling GetRoleCredentials",
         ] {
             assert!(
-                !authenticated("dev", &output(255, "", expired)).unwrap(),
+                check(&output(255, "", expired)).unwrap() == AuthState::NeedsSso,
                 "{expired}"
             );
         }
@@ -238,10 +339,7 @@ mod tests {
             "An error occurred (UnauthorizedException) when calling ListBuckets",
             "Could not connect to endpoint",
         ] {
-            assert!(
-                authenticated("dev", &output(255, "", unrelated)).is_err(),
-                "{unrelated}"
-            );
+            assert!(check(&output(255, "", unrelated)).is_err(), "{unrelated}");
         }
     }
 

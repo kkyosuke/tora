@@ -322,7 +322,8 @@ fn profile_request_lists_profiles_only_before_the_command_separator() {
         r#"[ "$*" = "configure list-profiles" ] && printf 'default\ndev admin\ndefault\n'"#,
     );
     for words in [
-        &["aws", "sso"][..],
+        &["aws", "login"][..],
+        &["aws", "sso"],
         &["aws", "exec"],
         &["aws", "sso", "--select"],
         &["aws", "sso", "-s"],
@@ -402,6 +403,11 @@ printf '%s\n' "${COMPREPLY[@]}""#;
 
 const SWITCH_AWS: &str = r#"printf '%s\n' "$*" >> "$HOME/calls"
 case "$*" in
+  *'configure get login_session'*) printf '%s\n' 'console-session';;
+  'login --profile personal'*) : > "$HOME/logged-in";;
+  *'sts get-caller-identity --profile personal'*)
+    [ -f "$HOME/logged-in" ] && exit 0
+    printf '%s\n' "Your session has expired or credentials have changed. Please reauthenticate using 'aws login'." >&2; exit 1;;
   *'sts get-caller-identity'*)
     [ -z "$TEST_EXPIRED" ] && exit 0
     printf '%s\n' 'Error loading SSO Token: Token for dev does not exist' >&2; exit 1;;
@@ -469,18 +475,22 @@ tora-use 'dev admin'
 printf 'profile=%s key=%s region=%s\n' "$AWS_PROFILE" "${AWS_ACCESS_KEY_ID-unset}" "$AWS_DEFAULT_REGION"
 export AWS_PROFILE=old AWS_ACCESS_KEY_ID=key
 TEST_EXPIRED=1 tora-use dev
+printf 'profile=%s key=%s\n' "$AWS_PROFILE" "${AWS_ACCESS_KEY_ID-unset}"
+unset AWS_REGION AWS_DEFAULT_REGION
+tora-use personal
 printf 'profile=%s key=%s\n' "$AWS_PROFILE" "${AWS_ACCESS_KEY_ID-unset}""#,
         ) else {
             continue;
         };
         assert_eq!(
             stdout(&output),
-            "profile=dev admin key=unset region=eu-west-1\nprofile=dev key=unset\n",
+            "profile=dev admin key=unset region=eu-west-1\nprofile=dev key=unset\nprofile=personal key=unset\n",
             "{shell}"
         );
         let calls = fs::read_to_string(f.path("calls")).unwrap();
         assert!(
-            calls.contains("sso login --profile dev"),
+            calls.contains("sso login --profile dev")
+                && calls.lines().any(|l| l == "login --profile personal"),
             "{shell}: {calls}"
         );
     }

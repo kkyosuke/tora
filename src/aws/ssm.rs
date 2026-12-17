@@ -52,7 +52,13 @@ pub(super) fn run(
     }
     require_plugin()?;
     let profile = super::profile::resolve_profile(profile, settings)?;
-    super::auth::ensure_login(&profile, settings, no_browser, use_device_code)?;
+    super::auth::ensure_login(
+        &profile,
+        settings,
+        super::auth::LoginMode::Existing,
+        no_browser,
+        use_device_code,
+    )?;
     let target = match target {
         Some(target) => target,
         None => select_target(&profile, settings)?,

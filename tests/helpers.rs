@@ -30,7 +30,7 @@ case "$1 $2" in
   'configure get')
     case "$3" in
       sso_session) [ -n "$TEST_SSO_SESSION" ] || exit 1; printf '%s\n' "$TEST_SSO_SESSION"; exit 0;;
-      sso_start_url) exit 1;;
+      sso_start_url|login_session) exit 1;;
     esac
     printf '%s\n' "${TEST_REGION:-ap-northeast-1}"; exit "${TEST_REGION_STATUS:-0}";;
   'configure list-profiles') printf 'default\ndev\n';;
@@ -428,7 +428,7 @@ fn doctor_aggregates_failures_without_installing_or_logging_in() {
         "Completion",
         "AWS CLI",
         "AWS authentication / SSO",
-        "tora aws sso",
+        "tora aws login",
         "tora completion install",
     ] {
         assert!(text.contains(expected), "{text}");
